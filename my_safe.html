@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Safe Local</title>
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#f9f9f9">
+
+<style>
+/*body { font-family: sans-serif; padding: 1rem; background: #f9f9f9; }
+#entries .entry { border: 1px solid #ccc; margin: 5px; padding: 5px; border-radius: 4px; }
+button { margin: 2px; }*/
+:root {
+  --bg:#f9f9f9; --card:#cb8d29;; --accent:#2b80d9; --muted:#666;
+  --radius:12px; --pad:12px; --buttonpad:4px;
+}
+html,body{height:100%}
+body{font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial; margin:0; color:#111}
+.app{max-width:900px;margin:18px auto;padding:12px}
+.header{display:flex;gap:12px;align-items:center;}
+.logo{width:64px;height:64px;border-radius:12px;overflow:hidden;background:var(--accent);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700}
+.h1{font-size:1.25rem;margin:0}
+.card{background:var(--card);border-radius:var(--radius);padding:var(--pad);box-shadow:0 6px 18px rgba(20,20,30,0.04);margin-top:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.button{background:var(--accent);color:black;border:none;padding:10px 12px;border-radius:10px;cursor:pointer}
+.button.ghost{background:transparent;border:1px solid #ddd;color:#333}
+.small{font-size:0.9rem;color:var(--muted)}
+#entries {display:flex;flex-direction:row;}
+.entry{border:2px solid #eee;padding:4px;border-radius:8px;margin-bottom:8px;font-size:12px}
+#status{font-size:12px;color:black}
+#btn-new{background:#a75a0c;color:white;border:none;padding:var(--buttonpad);border-radius:10px;cursor:pointer}
+#btn-open-last{background:#3e8624;color:white;border:none;border-radius:10px;cursor:pointer;padding:var(--buttonpad);}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.modal-back{position:fixed;inset:0;background:rgba(0,0,0,0.45);display:none;align-items:center;justify-content:center}
+.modal{background:#fff;padding:14px;border-radius:12px;width:90%;max-width:420px}
+textarea{width:100%;min-height:30px;font-size:small;border-radius:8px;border:1px solid #ddd}
+.install-btn{background:#0a84ff;color:#fff;padding:8px 10px;border-radius:10px;border:none}
+footer{font-size:0.85rem;color:var(--muted);margin-top:12px}
+@media(min-width:720px){ .row { flex-wrap:nowrap } }
+#details{display:flex;background:#dcbb62;padding:var(--buttonpad);border-radius:4px;padding:5px;box-shadow:0 6px 18px rgba(20,20,30,0.04);margin-top:5px}
+</style>
+</head>
+<body>
+<div class="app">
+    <div class="header">
+    <div class="logo">LSFK</div>
+    <div>
+      <h1 class="h1">Local Safe for keys</h1>
+      <div class="small">Offline key manager • AES-GCM encryption</div>
+    </div>
+    <div style="margin-left:auto">
+      <button id="installBtn" class="install-btn" style="display:inline-block">Install</button>
+    </div>
+  </div>
+ <div class="card">
+    
+        <button  id="btn-new">New safe</button>
+        <button id="btn-open-last">Last Safe</button>
+        <button id="btn-local"> Local Safe</button>
+</div>
+<div id="details">
+    <div id="file-load">
+        <input type="file" id="loadLocalEncrypted" accept=".json">
+        <button id="loadLocalBtn">Open local Safe</button>
+    </div> 
+    <div id="actions">   
+        <button id="btn-add">Add new key in Safe</button>
+        <button id="btn-export">Export encrypted display</button>
+        <button id="btn-clearlocal">Remove display</button>
+    </div>    
+</div>        
+    
+
+    <p id="status"></p>
+    <div id="entries"></div>
+
+    <!-- Textarea-->
+
+    <div id="noteModal" style="display:none; position:fixed; top:20%; left:10%; right:10%; padding:1rem; background:white; border:1px solid #ccc; border-radius:8px;"> <h3>Ajouter une note</h3> <textarea id="noteInput" style="width:100%; height:120px;"></textarea><br> <button id="noteOk">OK</button> <button id="noteCancel">Annuler</button> </div>
+
+</div>
+
+<script>
+// install prompt handling
+let deferredPrompt = null;
+const installBtn = document.getElementById('installBtn');
+window.addEventListener('beforeinstallprompt', (e)=>{
+  e.preventDefault();
+  deferredPrompt = e;
+  installBtn.style.display = 'inline-block';
+});
+installBtn.onclick = async ()=>{
+  if(!deferredPrompt) return;
+  deferredPrompt.prompt();
+  const choice = await deferredPrompt.userChoice;
+  console.log('PWA install choice', choice);
+  installBtn.style.display = 'none';
+  deferredPrompt = null;
+};
+
+
+
+/*===== Detaylari kapat=====*/
+document.getElementById("details").style.display="none";
+
+/*********Local Safe *****/
+document.getElementById("btn-local").onclick = async () => {
+document.getElementById("details").style.display="block"; 
+document.getElementById("file-load").style.display="block";
+document.getElementById("actions").style.display="none";
+}
+
+
+    /*********** BOUTOn LAST OPEN ********/
+document.getElementById("btn-open-last").onclick = async () => {
+    const saved = localStorage.getItem("lastVault");
+    if (!saved) {
+        alert("No safes registered!");
+        return;
+    }
+    const data = JSON.parse(saved);
+
+    const master = prompt("Master password :");
+    if(!master) return;
+
+    try {
+        const key = await deriveKey(master, data.salt);
+        const vaultObj = await decryptObject(data.ciphertext, data.iv, key);
+
+        state.key = key;
+        state.salt = data.salt;
+        state.vault = vaultObj;
+
+        renderEntries();
+        document.getElementById('status').textContent = "Last safe charged (localStorage).";
+document.getElementById("details").style.display="block";        
+document.getElementById("actions").style.display="block";
+document.getElementById("file-load").style.display="none";
+    } catch (e) {
+        alert("Mot de passe incorrect !");
+    }
+};
+
+
+
+
+// ----- Fonctions crypto -----
+async function deriveKey(password, saltBase64){
+    const enc = new TextEncoder();
+    const pwKey = await crypto.subtle.importKey('raw', enc.encode(password), {name:'PBKDF2'}, false, ['deriveKey']);
+    const salt = Uint8Array.from(atob(saltBase64), c=>c.charCodeAt(0));
+    return crypto.subtle.deriveKey(
+        {name:'PBKDF2', salt, iterations:200000, hash:'SHA-256'},
+        pwKey,
+        {name:'AES-GCM', length:256},
+        false,
+        ['encrypt','decrypt']
+    );
+}
+
+async function encryptObject(obj, key){
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = new TextEncoder().encode(JSON.stringify(obj));
+    const ct = await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, data);
+    return {iv:btoa(String.fromCharCode(...iv)), ciphertext:btoa(String.fromCharCode(...new Uint8Array(ct)))};
+}
+
+async function decryptObject(ciphertextBase64, ivBase64, key){
+    const ct = Uint8Array.from(atob(ciphertextBase64), c=>c.charCodeAt(0));
+    const iv = Uint8Array.from(atob(ivBase64), c=>c.charCodeAt(0));
+    const pt = await crypto.subtle.decrypt({name:'AES-GCM', iv}, key, ct);
+    return JSON.parse(new TextDecoder().decode(pt));
+}
+
+// ----- Gestion local state -----
+const state = { vault:{items:[]}, key:null, salt:null };
+const DB = {
+    saveLocal(u,p){ localStorage.setItem('vault:'+u, JSON.stringify(p)); },
+    loadLocal(u){ const v = localStorage.getItem('vault:'+u); return v?JSON.parse(v):null; },
+    clearLocal(u){ localStorage.removeItem('vault:'+u); }
+};
+
+
+function textareaPrompt(message) {
+    return new Promise(resolve => {
+        const popup = document.createElement("div");
+        popup.style = `
+            position:fixed; top:0; left:0; right:0; bottom:0;
+            background:rgba(0,0,0,0.5);
+            display:flex; align-items:center; justify-content:center;
+        `;
+        popup.innerHTML = `
+            <div style="background:white; padding:20px; border-radius:8px; width:300px;">
+                <div>${message}</div>
+                <textarea id="noteInput" style="width:100%; height:120px;"></textarea>
+                <br><br>
+                <button id="okBtn">OK</button>
+                <button id="cancelBtn">Annuler</button>
+            </div>
+        `;
+        document.body.appendChild(popup);
+
+        popup.querySelector("#okBtn").onclick = () => {
+            const val = popup.querySelector("#noteInput").value;
+            document.body.removeChild(popup);
+            resolve(val);
+        };
+        popup.querySelector("#cancelBtn").onclick = () => {
+            document.body.removeChild(popup);
+            resolve(null);
+        };
+    });
+}
+
+
+
+
+// ----- Affichage -----
+function renderEntries() {
+    const root = document.getElementById('entries');
+    root.innerHTML = '';
+
+    state.vault.items.forEach((it, idx) => {
+        const d = document.createElement('div');
+        d.className = 'entry';
+        d.style.border = "2px solid #ccc";
+        // --- CHAMPS EDITABLES (title, user, secret) --- //
+        function makeEditableField(label, fieldName) {
+            const wrapper = document.createElement('div');
+            wrapper.style.marginBottom = "4px";
+
+            const editable = document.createElement('div');
+            editable.contentEditable = "true";
+            editable.dataset.field = fieldName;
+            editable.textContent = it[fieldName] || '';
+            editable.style.display = "inline-block";
+            editable.style.minWidth = "160px";
+            editable.style.border = "1px solid #ccc";
+            //editable.style.padding = "3px 5px";
+            editable.style.borderRadius = "4px";
+            editable.style.marginRight = "8px";
+            editable.style.backgroundColor = "#feffd9";
+            editable.oninput = () => {
+                state.vault.items[idx][fieldName] = editable.textContent;
+            };
+
+            const copyBtn = document.createElement('button');
+            copyBtn.textContent = "Copy";
+            copyBtn.style.fontSize="12px";
+            copyBtn.style.border="none";
+            copyBtn.style.cursor="pointer";
+            copyBtn.onclick = () => {
+                navigator.clipboard.writeText(editable.textContent);
+                copyBtn.textContent = "Copied !";
+                setTimeout(() => copyBtn.textContent = "✔", 800);
+            };
+
+            wrapper.append(label + "", editable, copyBtn);
+            return wrapper;
+        }
+
+        // --- TEXTAREA POUR LA NOTE --- //
+        function makeTextareaField(label, fieldName) {
+            const wrapper = document.createElement('div');
+            wrapper.style.marginBottom = "6px";
+
+            const ta = document.createElement('textarea');
+            ta.value = it[fieldName] || '';
+            ta.dataset.field = fieldName;
+            ta.rows = 3;
+            ta.style.width = "160px";
+            ta.style.marginRight = "8px";
+
+            ta.oninput = () => {
+                state.vault.items[idx][fieldName] = ta.value;
+            };
+
+            const copyBtn = document.createElement('button');
+            copyBtn.textContent = "Copy";
+            copyBtn.style.fontSize="12px";
+            copyBtn.style.border="none";
+            copyBtn.style.cursor="pointer";
+            copyBtn.onclick = () => {
+                navigator.clipboard.writeText(ta.value);
+                copyBtn.textContent = "Copied !";
+                setTimeout(() => copyBtn.textContent = "✔", 800);
+            };
+
+            wrapper.append(label + " ", ta, copyBtn);
+            return wrapper;
+        }
+
+        // --- Ajout des champs --- //
+        d.appendChild(makeEditableField("", "title"));
+        d.appendChild(makeEditableField("", "user"));
+        d.appendChild(makeEditableField("", "secret"));
+        d.appendChild(makeTextareaField("", "note"));
+
+        // --- BOUTON SUPPRIMER --- //
+        const del = document.createElement('button');
+        del.textContent = 'Delete';
+        del.style.fontSize="12px";
+        del.style.cursor="pointer";
+        del.style.backgroundColor="#e5cdb8";
+        del.onclick = () => {
+            state.vault.items.splice(idx, 1);
+            renderEntries();
+        };
+        del.style.marginTop = "8px";
+
+        d.appendChild(del);
+        root.appendChild(d);
+    });
+}
+
+
+// ----- Boutons -----
+// Créer un nouveau vault à partir de zéro
+document.getElementById('btn-new').onclick = async ()=>{
+    const master = prompt("Choose a master password:");
+    if(!master) return;
+
+    // Générer un nouveau salt
+    const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+    const saltBase64 = btoa(String.fromCharCode(...saltBytes));
+
+    // Dériver la clé
+    const key = await deriveKey(master, saltBase64);
+
+    // Initialiser le vault
+    state.salt = saltBase64;
+    state.key = key;
+    state.vault = { items: [] };
+
+    renderEntries();
+    document.getElementById('status').textContent = "New Safe initialized";
+document.getElementById("details").style.display="block";        
+document.getElementById("actions").style.display="block";
+document.getElementById("file-load").style.display="none";   
+    alert("New Safe created!");
+};
+
+
+
+// Charger vault local crypté
+document.getElementById('loadLocalBtn').onclick = async function(){
+    const fileInput = document.getElementById("loadLocalEncrypted");
+    if(!fileInput.files.length){ alert("Choose a file first."); return; }
+    const file = fileInput.files[0];
+    const text = await file.text();
+    let data;
+    try{ data = JSON.parse(text); } 
+    catch(e){ alert("Invalid JSON file"); return; }
+
+    const master = prompt("Master password :");
+    if(!master) return;
+
+    try {
+        state.salt = data.salt;
+        const key = await deriveKey(master, data.salt);
+        state.key = key;
+
+        const vaultObj = await decryptObject(data.ciphertext, data.iv, key);
+        state.vault = vaultObj;
+
+        renderEntries();
+        document.getElementById('status').textContent = `Data in the Safe are deciphered (${state.vault.items.length} items)`;
+        alert("Safe content loaded locally!");
+document.getElementById("file-load").style.display="none";
+document.getElementById("actions").style.display="block";        
+    } catch(err){
+        console.error(err);
+        alert("Unable to decrypt: incorrect password or corrupted file");
+        document.getElementById('status').textContent = "Decryption failed";
+    }
+};
+
+/************/
+
+document.getElementById('btn-add').onclick = async ()=>{
+    const title = prompt('Title'); if(!title) return;
+    const user = prompt('User / Email');
+    const secret = prompt('Password / secret');
+    const note = await textareaPrompt('Note :');
+
+    state.vault.items.push({title,user,secret,note});
+    renderEntries();
+};
+
+
+
+// Supprimer vault local
+document.getElementById('btn-clearlocal').onclick = ()=>{
+    if(confirm("Delete the displayed data?")) {
+        state.vault.items = [];
+        state.salt = null;
+        state.key = null;
+        renderEntries();
+        document.getElementById('status').textContent = "Displayed data removed";
+    }
+};
+
+// Exporter vault crypté
+document.getElementById('btn-export').onclick = async function(){
+    if(!state.key){ alert("Load or create a Safe first"); return; }
+    
+    const enc = await encryptObject(state.vault, state.key);
+    const exportData = { salt: state.salt, iv: enc.iv, ciphertext: enc.ciphertext };
+
+    // Sauvegarde locale automatique
+    localStorage.setItem("lastVault", JSON.stringify(exportData));
+
+    const blob = new Blob([JSON.stringify(exportData)], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const zaman=new Date().getTime();
+    a.href = url;
+    a.download = 'Coffre-Fort'+zaman+'.json';
+    a.click();
+    URL.revokeObjectURL(url);
+
+    alert("Data exported and saved as the last Safe !");
+};
+
+
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js')
+    .then(reg => console.log('SW registered', reg))
+    .catch(err => console.error('SW registration failed', err));
+}
+</script>
+
+</body>
+</html>
